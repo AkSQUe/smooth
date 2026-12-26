@@ -77,6 +77,8 @@ pub enum Tick {
     Clean,
     Save,
     Restyle,
+    /// Look at what is behind the bar.
+    Behind,
     Display,
     Trim,
     /// The second click of a double click on a tray icon did not come.
@@ -552,6 +554,8 @@ impl App {
             Tick::Windows => {
                 self.windows();
                 self.look_around();
+                // Windows take a moment to come and go.
+                self.later(Tick::Behind, 350);
             }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
@@ -655,6 +659,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
+            Tick::Behind => self.look_behind(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
@@ -898,7 +903,10 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
-            Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Moved) => {
+                self.after(Tick::Look, 60);
+                self.later(Tick::Behind, 350);
+            }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();
@@ -1058,7 +1066,10 @@ impl App {
                     self.restyle();
                 }
                 self.dirty |= topic::WALL;
+                // The old one fades into the new one.
+                self.later(Tick::Behind, 1500);
             }
+            Msg::Behind(all) => self.behind(all),
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
@@ -1100,6 +1111,43 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.clear = [false, true].map(|d| Palette::clear(d, accent));
+        self.after(Tick::Behind, 60);
+    }
+    fn look_behind(&mut self) {
+        if !self.st.cfg.look.clear_bar || self.solid() {
+            if !self.st.behind.is_empty() {
+                self.st.behind.clear();
+                self.restyle();
+            }
+            return;
+        }
+        // Until somebody has looked, the theme says it.
+        let new: Vec<isize> = self.screens.iter().map(|s| s.m.id).filter(|m| !self.st.behind.contains_key(m)).collect();
+        for m in new {
+            self.st.behind.insert(m, self.st.pal.dark);
+            self.retint(m);
+        }
+        let places: Vec<_> = self.screens.iter().map(|s| (s.m.id, s.beside())).filter(|p| !p.1.is_empty()).collect();
+        if !places.is_empty() {
+            jobs::behind(&self.link, places);
+        }
+    }
+    fn behind(&mut self, all: Vec<(isize, f32)>) {
+        for (m, bright) in all {
+            // Switched off, or a screen that is gone.
+            let Some(was) = self.st.behind.get(&m).copied() else { continue };
+            let dark = smooth_core::color::wants_light_text(bright, was);
+            if dark != was {
+                self.st.behind.insert(m, dark);
+                self.retint(m);
+            }
+        }
+    }
+    fn retint(&mut self, monitor: isize) {
+        for s in self.screens.iter_mut().filter(|s| s.m.id == monitor) {
+            let _ = s.retint(&self.st, self.motion);
+        }
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {

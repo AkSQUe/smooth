@@ -7,7 +7,7 @@ use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
-use smooth_core::color::Color;
+use smooth_core::color::{Color, Palette};
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
@@ -242,6 +242,7 @@ pub struct Page {
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
+    pal: Palette,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
@@ -270,6 +271,7 @@ impl Page {
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
+            pal: cx.st.pal,
             held: None,
             out: Out::default(),
         })
@@ -293,6 +295,7 @@ impl Page {
     /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
+        self.pal = cx.st.palette(cx.ctx.monitor, w);
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
@@ -306,6 +309,7 @@ impl Page {
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
+            ui.c = self.pal;
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
@@ -353,7 +357,7 @@ impl Page {
     }
 
     fn parts(&mut self, cx: &Cx) -> Result<()> {
-        let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
+        let (k, pal, kids) = (cx.scale, self.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
         match self.out.ring {
             Some((r, q)) => {
@@ -472,7 +476,7 @@ impl Page {
                         let more = if s.magnify { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
-                            draw_sprite(p, &cx.st.pal, &s.draw, a)
+                            draw_sprite(p, &self.pal, &s.draw, a)
                         })?;
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
@@ -585,7 +589,7 @@ impl Page {
         }
         let time = cx.motion.bloom();
         let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((s.r, s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
-        let c = cx.st.pal.glow;
+        let c = self.pal.glow;
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
         let (host, above, x, y): (_, Visual, _, _) = match (p, &self.body) {
@@ -670,7 +674,7 @@ impl Page {
         match glow {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
-                    let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, cx.st.pal.glow)?;
+                    let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, self.pal.glow)?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
                     self.hover = Some(f);
                 }
@@ -707,7 +711,8 @@ impl Page {
         }
         let Some((p, r, q)) = p.and_then(|p| self.spot(p).map(|s| (p, s.r, s.glow.unwrap_or(10.0)))) else { return Ok(()) };
         let k = cx.scale;
-        let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), cx.st.pal.text);
+        let text = self.pal.text;
+        let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), text);
         match p {
             Place::Chrome(_) => {
                 if self.focus.is_none() {
@@ -772,6 +777,9 @@ pub struct Surface {
     /// The list under the chrome changed since anyone asked: places have new numbers.
     pub swapped: bool,
     pub glass: Glass,
+    /// What it is made of, for when an island becomes a panel.
+    style: GlassStyle,
+    pal: Palette,
     pub page: Page,
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
@@ -785,9 +793,10 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
-        glass.style(style, &cx.st.pal)?;
+        let pal = cx.st.palette(cx.ctx.monitor, what);
+        glass.style(style, &pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, style: style.clone(), pal, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -804,6 +813,11 @@ impl Surface {
             change = views::Change::Page;
         }
         self.what = what.clone();
+        let pal = cx.st.palette(cx.ctx.monitor, what);
+        if pal != self.pal {
+            self.pal = pal;
+            self.glass.style(&self.style, &pal)?;
+        }
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list cross-fades.
@@ -846,7 +860,9 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        self.style = style.clone();
+        self.pal = cx.st.palette(cx.ctx.monitor, &self.what);
+        self.glass.style(style, &self.pal)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

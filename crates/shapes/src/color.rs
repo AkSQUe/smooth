@@ -145,7 +145,28 @@ pub struct Palette {
     pub bad: Color,
 }
 
+/// Brighter than this is a light ground, 0-1 as the eye sees it.
+const LIGHT: f32 = 0.46;
+/// Around that nothing changes, or the bar would flicker over a grey window.
+const EITHER: f32 = 0.05;
+/// Whether light text is wanted on a ground this bright, if so far it `was`.
+pub fn wants_light_text(bright: f32, was: bool) -> bool {
+    bright < if was { LIGHT + EITHER } else { LIGHT - EITHER }
+}
+
 impl Palette {
+    /// For glass that is nearly clear: hardly any colour of its own, and stronger text instead. `dark` says what is behind
+    /// it, not which theme there is.
+    pub fn clear(dark: bool, accent: Color) -> Self {
+        let p = Self::new(dark, accent, 0.3);
+        if dark {
+            let line = |a| Color::WHITE.alpha(a);
+            Self { dim: line(0.82), faint: line(0.60), track: line(0.20), glow: line(0.12), tint: (Color::BLACK.alpha(0.16), Color::BLACK.alpha(0.26)), rim: line(0.30), ..p }
+        } else {
+            let line = |a| Color::BLACK.alpha(a);
+            Self { dim: line(0.74), faint: line(0.58), track: line(0.13), glow: line(0.07), tint: (Color::WHITE.alpha(0.30), Color::WHITE.alpha(0.18)), rim: Color::WHITE.alpha(0.75), ..p }
+        }
+    }
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
@@ -232,6 +253,24 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn text_is_readable_on_clear_glass() {
+        for dark in [true, false] {
+            let p = Palette::clear(dark, rgb(0x7aa2f7));
+            // As far as it goes before the text changes sides.
+            let worst = if dark { LIGHT + EITHER } else { LIGHT - EITHER };
+            let ground = Color { r: worst, g: worst, b: worst, a: 1.0 };
+            for t in [p.tint.0, p.tint.1] {
+                let glass = ground.mix(t.alpha(1.0), t.a);
+                assert!(p.text.contrast(glass) >= 4.5, "dark {dark}: {}", p.text.contrast(glass));
+            }
+        }
+    }
+    #[test]
+    fn grey_does_not_make_the_text_flicker() {
+        assert!(wants_light_text(0.1, false) && !wants_light_text(0.9, true));
+        assert!(wants_light_text(LIGHT, true) && !wants_light_text(LIGHT, false));
     }
     #[test]
     fn text_is_readable_on_every_accent() {

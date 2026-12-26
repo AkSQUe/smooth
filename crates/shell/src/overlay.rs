@@ -270,6 +270,32 @@ impl Overlay {
         Ok(())
     }
 
+    /// What is behind this bar has become light or dark.
+    pub fn retint(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        for s in self.bar.iter_mut().map(|b| &mut b.1).filter(|s| matches!(s.what, What::Island(_))) {
+            s.redo(&cx, &self.style)?;
+        }
+        Ok(())
+    }
+    /// Beside the bar, clear of its shadow: the same thing is there as behind it, but it can be seen. On the desktop, as
+    /// left, top, width, height.
+    pub fn beside(&self) -> Vec<(i32, i32, i32, i32)> {
+        const SHADOW: f32 = 36.0;
+        if self.side != Side::Here || self.pop.is_some() || self.sheet.is_some() || self.bar.iter().any(|b| !matches!(b.1.what, What::Island(_))) {
+            return vec![];
+        }
+        let all = || self.bar.iter().map(|b| b.1.rect);
+        let (left, right) = all().fold((f32::MAX, 0.0f32), |a, r| (a.0.min(r.x), a.1.max(r.right())));
+        let Some((top, bottom)) = all().map(|r| (r.y, r.bottom())).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) else { return vec![] };
+        let k = self.scale;
+        [(0.0, left - SHADOW), (right + SHADOW, self.ctx.w)]
+            .into_iter()
+            .filter(|(a, b)| b - a >= 6.0)
+            .map(|(a, b)| (self.m.x + (a * k) as i32, self.m.y + (top * k) as i32, ((b - a) * k) as i32, ((bottom - top) * k) as i32))
+            .collect()
+    }
+
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {

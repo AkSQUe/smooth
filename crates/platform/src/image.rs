@@ -20,6 +20,12 @@ impl std::fmt::Debug for Pixels {
 }
 
 impl Pixels {
+    /// On the average, 0-1 as the eye sees it.
+    pub fn brightness(&self) -> f32 {
+        let all = self.bgra.as_chunks::<4>().0;
+        let sum: f64 = all.iter().map(|p| 0.0722 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.2126 * p[2] as f64).sum();
+        (sum / 255.0 / all.len().max(1) as f64) as f32
+    }
     pub fn rgba(&self) -> Vec<u8> {
         self.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
     }
@@ -167,6 +173,27 @@ pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
         (n != 0).then_some(Pixels { w: w as u32, h: h as u32, bgra })
     }
 }
+/// How bright the screen is in these places on the average, 0-1 as the eye sees it: left, top, width, height.
+/// Waits for the next picture of the desktop, so not for the thread of the interface.
+pub fn brightness(places: &[(i32, i32, i32, i32)]) -> Option<f32> {
+    const N: i32 = 16;
+    let one = |&(x, y, w, h): &(i32, i32, i32, i32)| unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let b = CreateCompatibleBitmap(screen, N, N);
+        let was = SelectObject(dc, b.into());
+        SetStretchBltMode(dc, HALFTONE);
+        let ok = StretchBlt(dc, 0, 0, N, N, Some(screen), x, y, w, h, SRCCOPY).as_bool();
+        SelectObject(dc, was);
+        let p = ok.then(|| from_hbitmap(b)).flatten();
+        let _ = DeleteObject(b.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        Some(p?.brightness())
+    };
+    let all: Option<Vec<f32>> = places.iter().map(one).collect();
+    all.filter(|v| !v.is_empty()).map(|v| v.iter().sum::<f32>() / v.len() as f32)
+}
 fn premultiply(p: &mut Pixels) {
     for q in p.bgra.as_chunks_mut::<4>().0 {
         let a = q[3] as u32;
@@ -244,6 +271,12 @@ mod tests {
         let t = trim(p);
         assert_eq!((t.w, t.h), (16, 16));
         assert_eq!(t.bgra.as_chunks::<4>().0.iter().filter(|q| q[3] == 255).count(), 8 * 16);
+    }
+    #[test]
+    fn brightness_is_that_of_the_eye() {
+        let of = |c: [u8; 4]| Pixels { w: 2, h: 2, bgra: c.repeat(4) }.brightness();
+        assert!(of([0, 0, 0, 0]) == 0.0 && of([255, 255, 255, 0]) > 0.99);
+        assert!(of([0, 255, 0, 0]) > of([0, 0, 255, 0]) && of([0, 0, 255, 0]) > of([255, 0, 0, 0]));
     }
     #[test]
     fn blur_keeps_brightness() {

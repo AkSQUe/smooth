@@ -336,6 +336,10 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
+    /// The same for clear glass: on something light, on something dark.
+    pub clear: [Palette; 2],
+    /// Screens with a clear bar, and whether it is dark behind it.
+    pub behind: HashMap<isize, bool>,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -429,6 +433,8 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            clear: [false, true].map(|d| Palette::clear(d, accent)),
+            behind: Default::default(),
             cfg,
             look,
             accent,
@@ -501,6 +507,13 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+        }
+    }
+    /// The colours of a view: islands may be clear glass, everything else is as the theme says.
+    pub fn palette(&self, monitor: isize, w: &What) -> Palette {
+        match self.behind.get(&monitor).filter(|_| matches!(w, What::Island(_))) {
+            Some(dark) => self.clear[*dark as usize],
+            None => self.pal,
         }
     }
     pub fn today(&self) -> Date {

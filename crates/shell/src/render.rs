@@ -385,27 +385,29 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+fn glass(p: &mut Painter, c: &Palette, r: Rect, radius: f32) {
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if c.dark { 0.018 } else { 0.007 }));
     }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, 1.0, st.pal.rim);
+    p.fill_gradient(r, radius, &[(0.0, c.tint.0), (1.0, c.tint.1)], false);
+    p.stroke(r, radius, 1.0, c.rim);
 }
 
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
+        let c = st.palette(ctx.monitor, w);
         let mut ui = Ui::new(p, st, ctx);
+        ui.c = c;
         views::draw(&mut ui, w);
         out = ui.out;
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
         for s in &out.sprites {
-            draw_sprite(p, &st.pal, &s.draw, s.r);
+            draw_sprite(p, &c, &s.draw, s.r);
         }
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
@@ -462,13 +464,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, &st.palette(ctx.monitor, &what), r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, &st.pal, r, views::radius(x, r.h));
                 view(p, st, ctx, x, r);
             }
         }
@@ -506,6 +508,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
                 p.blur(9);
             }
+        }
+        if st.cfg.look.clear_bar && accent.is_none() {
+            st.behind.insert(1, smooth_core::color::wants_light_text(p.brightness(), dark));
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }

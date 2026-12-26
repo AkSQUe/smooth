@@ -22,6 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    /// How bright it is behind the bar of each screen.
+    Behind(Vec<(isize, f32)>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
@@ -346,6 +348,19 @@ pub fn github(link: &Link, user: &str) {
     thread("github", move || {
         if let Ok(t) = os::web::get(&url) {
             link.send(Msg::Github(feeds::contributions(&t)));
+        }
+    });
+}
+
+/// Left, top, width, height on the desktop.
+type Place = (i32, i32, i32, i32);
+/// `places`: for each screen, where to look.
+pub fn behind(link: &Link, places: Vec<(isize, Vec<Place>)>) {
+    let link = link.clone();
+    thread("behind", move || {
+        let all: Vec<_> = places.iter().filter_map(|(m, p)| Some((*m, os::image::brightness(p)?))).collect();
+        if !all.is_empty() {
+            link.send(Msg::Behind(all));
         }
     });
 }
