@@ -627,6 +627,10 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
+                // It is work, so only when somebody looks.
+                if self.st.cfg.bar.order.contains(&Island::Ai) || matches!(self.panel(), Some(What::Widget(Island::Ai))) {
+                    jobs::ask_claude(&self.link, &self.st.cfg.ai);
+                }
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {

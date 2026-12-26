@@ -363,6 +363,7 @@ fn rows(l: &mut List, p: Page) {
                     l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
                 }
             }
+            l.toggle("Claude", tr("Asks Claude Code for /usage every quarter of an hour"), cfg.ai.claude, |c| c.ai.claude ^= true);
             if st.claude_ready {
                 l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
             } else {

@@ -158,6 +158,43 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// What Claude Code answers to `/usage`: `Current week (all models): 57% used · resets Dec 30, 8pm (Europe/Kyiv)`.
+/// The times are those of the user's clock, which reads `seen + offset`.
+pub fn claude_report(text: &str, seen: i64, offset: i64) -> Option<Plan> {
+    let window = |l: &str| {
+        let (what, rest) = l.trim().split_once(": ")?;
+        let (label, length) = match what {
+            "Current session" => ("", 5 * 3600),
+            w => (w.strip_prefix("Current week")?.trim().trim_start_matches('(').trim_end_matches(')'), 7 * DAY),
+        };
+        let (used, rest) = rest.split_once("% used")?;
+        let resets_at = rest.split_once("resets ").and_then(|(_, t)| said(t, seen + offset)).map_or(0, |t| t - offset);
+        let label = if label == "all models" { "" } else { label };
+        Some(Window { label: label.into(), used: used.trim().parse::<f32>().ok()?.clamp(0.0, 100.0), resets_at, length })
+    };
+    let windows: Vec<_> = text.lines().filter_map(window).collect();
+    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+}
+/// The next `Dec 30, 8pm` or `8:59pm` after `now`, all on the same clock.
+fn said(s: &str, now: i64) -> Option<i64> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let words: Vec<&str> = s.split('(').next()?.split([' ', ',']).filter(|w| !w.is_empty()).collect();
+    let time = words.iter().find_map(|w| {
+        let (t, noon) = w.strip_suffix("am").map(|t| (t, 0)).or_else(|| Some((w.strip_suffix("pm")?, 12)))?;
+        let (h, m) = t.split_once(':').unwrap_or((t, "0"));
+        let (h, m) = (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?);
+        ((1..=12).contains(&h) && (0..60).contains(&m)).then_some((h % 12 + noon) * 60 + m)
+    })?;
+    let today = Date::of(now);
+    let Some(m) = words.first().and_then(|w| MONTHS.iter().position(|m| w.starts_with(m))) else {
+        let t = today.at(time);
+        return Some(if t > now { t } else { t + DAY });
+    };
+    let day = |y: i32| Date::parse(&format!("{y:04}-{:02}-{:0>2}", m + 1, words.get(1)?)).map(|d| d.at(time));
+    // No year is said. A date long gone is one of the next.
+    day(today.y).filter(|t| *t > now - 180 * DAY).or_else(|| day(today.y + 1))
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
@@ -261,6 +298,27 @@ mod tests {
         assert_eq!(p.windows, [win(34.0, 1000, 18000), win(58.5, 2000, 7 * DAY)]);
         assert_eq!(claude(r#"{"rate_limits":{}}"#, 0), None);
         assert_eq!(claude("nope", 0), None);
+    }
+    #[test]
+    fn reads_the_report_of_claude_code() {
+        let now = Date::new(2026, 12, 26).at(15 * 60);
+        let two = 2 * 3600;
+        let text = "You are currently using your subscription\n\nCurrent session: 12% used · resets 4:59pm (Europe/Kyiv)\nCurrent week (all models): 57% used · resets Dec 30, 8pm (Europe/Kyiv)\nCurrent week (Fable): 4% used\n\nLast 24h · 6370 requests\n  96% of your usage was at >150k context";
+        let p = claude_report(text, now - two, two).unwrap();
+        let w = |label: &str, used: f32, resets_at: i64, length: i64| Window { label: label.into(), used, resets_at, length };
+        assert_eq!(p.windows, [w("", 12.0, Date::new(2026, 12, 26).at(16 * 60 + 59) - two, 5 * 3600), w("", 57.0, Date::new(2026, 12, 30).at(20 * 60) - two, 7 * DAY), w("Fable", 4.0, 0, 7 * DAY),]);
+        assert_eq!((p.id.as_str(), p.seen), ("claude", now - two));
+        for bad in ["", "nope", "Current week", "Current week (x): a% used", "Current session: 5"] {
+            assert_eq!(claude_report(bad, 0, 0), None, "{bad}");
+        }
+    }
+    #[test]
+    fn a_time_without_day_or_year_is_the_next_one() {
+        let now = Date::new(2026, 12, 26).at(15 * 60);
+        assert_eq!(said("2am (UTC)", now), Some(Date::new(2026, 12, 27).at(120)));
+        assert_eq!(said("12:30pm", now), Some(Date::new(2026, 12, 27).at(750)));
+        assert_eq!(said("Jan 2, 12am", now), Some(Date::new(2027, 1, 2).at(0)));
+        assert_eq!((said("Dec 77, 8pm", now), said("13pm", now), said("soon", now)), (None, None, None));
     }
     #[test]
     fn reads_the_last_codex_line() {

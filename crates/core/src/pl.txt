@@ -396,6 +396,7 @@ There is no such file = Nie ma takiego pliku
 Where the numbers come from = Skąd brać dane
 Found: = Znaleziono:
 Not on this PC. It knows the limits of all accounts you use in it = Nie ma go na tym komputerze. Zna limity wszystkich kont, których w nim używasz
+Asks Claude Code for /usage every quarter of an hour = Pyta Claude Code o /usage co kwadrans
 Reads what it writes down on this PC = Czyta to, co Codex zapisuje na tym komputerze
 No limits in there = Nie ma w nim limitów
 Something else = Coś innego

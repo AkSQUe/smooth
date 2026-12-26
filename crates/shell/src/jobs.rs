@@ -354,6 +354,30 @@ pub fn github(link: &Link, user: &str) {
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
 }
+/// What Claude Code said about the limits the last time it was asked.
+fn claude_report() -> PathBuf {
+    data_dir().join("claude-usage.txt")
+}
+/// Ask it again, if that was a while ago, and show what comes. The status line only works in a terminal; this also
+/// covers those who use nothing but the app.
+pub fn ask_claude(link: &Link, cfg: &smooth_core::config::Ai) {
+    const PAUSE: i64 = 15 * 60;
+    static ASKED: Mutex<i64> = Mutex::new(0);
+    let now = os::util::now();
+    let mut asked = ASKED.lock().unwrap();
+    // The time of the file also counts, so that starting the program again asks for nothing.
+    if !cfg.claude || now - (*asked).max(age(&claude_report()).unwrap_or(0)) < PAUSE {
+        return;
+    }
+    *asked = now;
+    let (link, cfg) = (link.clone(), cfg.clone());
+    thread("claude", move || {
+        let Some(text) = os::claude::usage(&data_dir()) else { return };
+        if usage::claude_report(&text, now, 0).is_some() && smooth_core::store::write_atomic(&claude_report(), text.as_bytes()).is_ok() {
+            limits(&link, &cfg);
+        }
+    });
+}
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
@@ -386,6 +410,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     thread("limits", move || {
         let f = claude_file();
         let mut all: Vec<Plan> = std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)).into_iter().collect();
+        if cfg.claude {
+            let f = claude_report();
+            all.extend(std::fs::read_to_string(&f).ok().and_then(|t| {
+                let seen = age(&f)?;
+                usage::claude_report(&t, seen, os::util::to_local(seen) - seen)
+            }));
+        }
         if cfg.codex {
             all.extend(codex());
         }

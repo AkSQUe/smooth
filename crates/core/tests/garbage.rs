@@ -104,7 +104,7 @@ fn plan_limits() {
         &[
             r#"{"timestamp":"2026-12-24T10:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":81.0,"window_minutes":300,"resets_at":1782300000},"secondary":{"used_percent":61.0,"window_minutes":10080,"resets_in_seconds":4000},"plan_type":"plus"}}}"#,
         ],
-        |t| drop(usage::codex(t, 0)),
+        |t| drop((usage::codex(t, 0), usage::claude_report(t, 1_782_290_000, 7200))),
     );
 }
 

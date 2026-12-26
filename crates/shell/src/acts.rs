@@ -203,7 +203,17 @@ impl App {
                 self.dismiss(id);
                 match note {
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
-                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
+                    Some(n) if !n.aumid.is_empty() => {
+                        self.show(&self.st.sender(&n));
+                        // The app is in front by now; if the session cannot be found, that is where it ends.
+                        if smooth_core::claude::sent(&n.aumid) {
+                            util::thread("claude", move || {
+                                if let Some(l) = smooth_platform::claude::about(&n.title, &n.body, n.at) {
+                                    util::open(&l);
+                                }
+                            });
+                        }
+                    }
                     _ => {}
                 }
             }
