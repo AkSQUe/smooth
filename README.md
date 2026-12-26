@@ -120,6 +120,9 @@ Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
+In this fork the switch is off: a new version from inside would be the official one and would replace the fork. New versions come with
+`git merge upstream/main` and a build.
+
 ## What it costs
 
 Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
