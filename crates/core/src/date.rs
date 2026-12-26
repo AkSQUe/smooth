@@ -1,4 +1,5 @@
 //! Civil dates. Times are "local seconds": seconds since 1970-01-01 on the user's own clock.
+use crate::i18n::{tongue, unit, unit_in, Tongue};
 use serde::{Deserialize, Serialize};
 
 pub const DAY: i64 = 86_400;
@@ -105,23 +106,27 @@ pub fn countdown(secs: i64) -> String {
 
 /// `4h 13m`, `8m`, `20s`.
 pub fn span(secs: i64) -> String {
+    span_in(tongue(), secs)
+}
+fn span_in(t: Tongue, secs: i64) -> String {
+    let [d, h, min, s] = ["d", "h", "m", "s"].map(|u| unit_in(t, u));
     if (1..60).contains(&secs) {
-        return format!("{secs}s");
+        return format!("{secs}{s}");
     }
     let m = (secs.max(0) + 30) / 60;
     if m >= 1440 {
-        format!("{}d {}h", m / 1440, m / 60 % 24)
+        format!("{}{d} {}{h}", m / 1440, m / 60 % 24)
     } else if m >= 60 {
-        format!("{}h {}m", m / 60, m % 60)
+        format!("{}{h} {}{min}", m / 60, m % 60)
     } else {
-        format!("{m}m")
+        format!("{m}{min}")
     }
 }
 
 /// The same without rounding, for what somebody has asked for: `1m 30s`.
 pub fn exact(secs: i64) -> String {
     match secs {
-        61..3600 if secs % 60 != 0 => format!("{}m {}s", secs / 60, secs % 60),
+        61..3600 if secs % 60 != 0 => format!("{}{} {}{}", secs / 60, unit("m"), secs % 60, unit("s")),
         _ => span(secs),
     }
 }
@@ -148,6 +153,7 @@ mod tests {
         assert_eq!(clock(13 * 60 + 5, true), "13:05");
         assert_eq!(countdown(3723), "1:02:03");
         assert_eq!(span(4 * 3600 + 13 * 60), "4h 13m");
+        assert_eq!([4500, 90_000, 20].map(|s| span_in(Tongue::Ukrainian, s)), ["1 год 15 хв", "1 дн 1 год", "20 с"]);
         assert_eq!((span(0), span(4), span(59), span(61), exact(90)), ("0m".into(), "4s".into(), "59s".into(), "1m".into(), "1m 30s".into()));
         assert!(Date::parse("2026-02-30").is_none());
     }

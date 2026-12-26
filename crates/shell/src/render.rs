@@ -10,7 +10,7 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{tr, Tongue};
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// `what out.png [light] [pl|uk] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
 /// picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -35,7 +35,13 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_polish(has("pl"));
+        smooth_core::i18n::speak(if has("pl") {
+            Tongue::Polish
+        } else if has("uk") {
+            Tongue::Ukrainian
+        } else {
+            Tongue::English
+        });
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));

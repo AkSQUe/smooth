@@ -106,7 +106,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
+    if words.len() > 1 && ["timer", "minutnik", "таймер"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
             v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
         }
@@ -228,21 +228,28 @@ mod tests {
     /// Reads the sources, so that no text of the interface is forgotten.
     #[test]
     fn everything_has_a_translation() {
-        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+        fn walk(dir: &std::path::Path, out: &mut Vec<String>, plurals: &mut Vec<String>) {
             for f in std::fs::read_dir(dir).unwrap().flatten() {
                 if f.path().is_dir() {
-                    walk(&f.path(), out);
+                    walk(&f.path(), out, plurals);
                 } else if f.path().extension().is_some_and(|e| e == "rs") {
                     let s = std::fs::read_to_string(f.path()).unwrap();
                     out.extend(s.split("tr(\"").skip(1).filter_map(|t| Some(t[..t.find("\")")?].to_string())));
+                    let one = |t: &str| t.lines().next()?.split_once(", \"")?.1.split_once("\", \"").map(|w| format!("1 {}", w.0));
+                    plurals.extend(s.split("plural(").skip(1).filter_map(one));
                 }
             }
         }
         let mut all: Vec<String> = PAGES.iter().map(|p| p.0.to_string()).collect();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        let mut plurals = vec![];
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all, &mut plurals);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);
         let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        plurals.retain(|p| !p.contains('\\'));
+        assert!(plurals.len() > 6, "{plurals:?}");
+        let missing: Vec<_> = plurals.iter().filter(|p| !smooth_core::i18n::has_plural(p)).collect();
         assert!(missing.is_empty(), "{missing:?}");
     }
     #[test]
