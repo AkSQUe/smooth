@@ -38,11 +38,12 @@ pub fn session<'a>(title: &str, body: &str, at: i64, all: &'a [Session]) -> Opti
     })
 }
 
-/// The address that shows a session in the app. `None` for an id that is not one.
+/// The address that shows a session in the app, the one its own menus use; it ignores `claude://code/<id>`.
+/// `None` for an id that is not one.
 pub fn link(id: &str) -> Option<String> {
     let rest = id.strip_prefix("local_")?;
     let fine = (1..=64).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    fine.then(|| format!("claude://code/{id}"))
+    fine.then(|| format!("claude://code/continue?session={id}"))
 }
 
 #[cfg(test)]
@@ -83,7 +84,7 @@ mod tests {
     }
     #[test]
     fn only_real_ids_become_addresses() {
-        assert_eq!(link("local_a0-b1").as_deref(), Some("claude://code/local_a0-b1"));
+        assert_eq!(link("local_a0-b1").as_deref(), Some("claude://code/continue?session=local_a0-b1"));
         for bad in ["", "local_", "a0", "local_a/../b", "local_a?x=1", "local_ą"] {
             assert_eq!(link(bad), None, "{bad}");
         }
