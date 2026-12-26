@@ -1,13 +1,12 @@
-//! Updating. The new version is fetched, checked and tried before anything is replaced. The old file
+//! Updating. The new version is built, checked and tried before anything is replaced. The old file
 //! stays next to it, and that old program watches over the first seconds of the new one: if it does not
 //! start, everything goes back to how it was.
 use crate::jobs::{Link, Msg};
-use crate::{guard, win};
+use crate::{guard, source, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{Memory, Release};
 use smooth_core::store;
-use smooth_platform::util::{sha256, thread};
-use smooth_platform::web;
+use smooth_platform::util::thread;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,8 +16,6 @@ use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WIND
 /// What came of looking for a new version.
 pub enum Answer {
     Newest(Release),
-    /// There is no release, or none this program could use.
-    Nothing,
     Silence,
 }
 
@@ -43,58 +40,20 @@ pub fn clean() {
     }
 }
 
-/// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Smooth itself never sees a password or a token.
-fn gh(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
 pub fn look(link: &Link) {
     let link = link.clone();
-    thread("update", move || {
-        let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
-            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
-            r => r.map(Some),
-        };
-        link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
-            Err(_) => Answer::Silence,
-        }));
-    });
+    thread("update", move || link.send(Msg::Release(source::newest().map_or(Answer::Silence, Answer::Newest))));
 }
 
-/// Fetch it and put it in place. When that has worked, this program only has to end.
+/// Build it and put it in place. When that has worked, this program only has to end.
 pub fn fetch(link: &Link, r: Release, trial: bool) {
     let link = link.clone();
     thread("update", move || {
-        let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, trial));
+        let told = |v| link.send(Msg::Fetched(v));
+        let done = source::build(&r, told).and_then(|b| replace(&exe(), &b, &r, trial));
         link.send(Msg::Updated(done));
     });
 }
-fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
-    let mut told = 0;
-    let part = |n: usize| {
-        let p = (n as u64 * 100 / r.size.max(1)).min(100);
-        if p >= told + 2 {
-            told = p;
-            link.send(Msg::Fetched(p as f32 / 100.0));
-        }
-    };
-    let b = match web::fetch(&r.url, LARGEST as usize, part) {
-        Err(e) if web::missing(&e) => {
-            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
-            gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
-        }
-        b => b.map_err(|e| e.message())?,
-    };
-    if b.len() as u64 != r.size || sha256(&b) != r.sum {
-        return Err(tr("What arrived is not what was published").into());
-    }
-    Ok(b)
-}
-
 fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
     let (new, old) = (new(exe), old(exe));
     let write = || {
@@ -105,7 +64,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     };
     // A folder that belongs to administrators, for example.
     write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
-    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
+    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.label())) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
@@ -114,7 +73,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
     swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
     let mut c = Command::new(&old);
-    c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
+    c.args(["--handover", &std::process::id().to_string(), &r.label()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
         let _ = std::fs::rename(exe, &new);
         let _ = std::fs::rename(&old, exe);
@@ -221,7 +180,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
+        let r =
+            Release { version: smooth_core::release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new(), build: String::new() };
         assert!(replace(&exe, b"not a program", &r, false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

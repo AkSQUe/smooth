@@ -120,8 +120,10 @@ Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
-In this fork the switch is off: a new version from inside would be the official one and would replace the fork. New versions come with
-`git merge upstream/main` and a build.
+In this fork new versions come from the repository on this computer that the program was built from, never from GitHub: every
+commit to its `main` is one. *Update now* takes that commit out of the repository, without unfinished work, builds it in
+`target\update` and puts it in place as described above. What the original project brings is merged by hand, after one's own
+work is committed: `git fetch upstream`, `git merge upstream/main` (or `git cherry-pick` for single changes).
 
 ## What it costs
 

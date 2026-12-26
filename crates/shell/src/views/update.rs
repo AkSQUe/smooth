@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::i18n::tr;
-use smooth_core::release::{Note, Release, Version};
+use smooth_core::release::{Note, Release};
 use smooth_core::{rect, Rect};
 
 const W: f32 = 440.0;
@@ -55,12 +55,12 @@ pub fn draw(ui: &mut Ui) {
     head.cut_right(34.0);
     mark(ui, head.cut_left(40.0).center(38.0, 38.0));
     head.cut_left(14.0);
-    let own = Version::own();
+    let own = crate::source::own();
     let newer = u.newer().is_some();
-    let shown = u.release.as_ref().map_or(own, |r| r.version);
+    let shown = u.release.as_ref().map_or_else(|| own.clone(), |r| r.label());
     ui.text(&format!("{} {shown}", smooth_core::APP), rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text);
     let sub = match (&u.stage, newer) {
-        (_, true) => tr("You have {}").replace("{}", &own.to_string()),
+        (_, true) => tr("You have {}").replace("{}", &own),
         (Stage::Looking, _) => tr("Looking for a new version…").into(),
         _ => tr("This is the newest version").into(),
     };
@@ -78,7 +78,7 @@ pub fn draw(ui: &mut Ui) {
         if h > 0.0 {
             ui.out.body = Some((a, h));
         }
-        if !u.busy() {
+        if !u.busy() && !r.page.is_empty() {
             let label = tr("All changes");
             let w = ui.p.measure(label, 13.0, 600) + 26.0;
             // The words, not the invisible button, line up with what is above.
@@ -88,7 +88,7 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     let part = match u.stage {
-        Stage::Fetching(v) => Some((v, tr("Fetching the new version"))),
+        Stage::Fetching(v) => Some((v, tr("Building the new version"))),
         Stage::Ready => Some((1.0, tr("Starting it"))),
         _ => None,
     };

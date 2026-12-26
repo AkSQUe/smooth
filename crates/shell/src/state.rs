@@ -277,7 +277,7 @@ pub struct Update {
     /// The newest one, which may be the one that is running.
     pub release: Option<Release>,
     pub stage: Stage,
-    /// When GitHub answered last, in local time.
+    /// When the repository answered last, in local time.
     pub looked: Option<i64>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -293,7 +293,7 @@ pub enum Stage {
 impl Update {
     /// A version newer than this one.
     pub fn newer(&self) -> Option<&Release> {
-        self.release.as_ref().filter(|r| r.version > Version::own())
+        self.release.as_ref().filter(|r| r.newer(Version::own(), crate::source::BUILD))
     }
     pub fn busy(&self) -> bool {
         matches!(self.stage, Stage::Fetching(_) | Stage::Ready)

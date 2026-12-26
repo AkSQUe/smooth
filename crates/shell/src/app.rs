@@ -99,7 +99,7 @@ const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
-const LOOK: u64 = 6 * 60 * 60_000;
+const LOOK: u64 = 15 * 60_000;
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -1890,7 +1890,8 @@ impl App {
         }
         let was = self.memory.clone();
         let own = Version::own();
-        let news = self.memory.begin(own);
+        let build = self.memory.begin_build(crate::source::BUILD);
+        let news = self.memory.begin(own).or(build);
         if self.memory != was {
             crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
@@ -1899,7 +1900,7 @@ impl App {
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
-        let own = own.to_string();
+        let own = crate::source::own();
         match news {
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
             Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
@@ -1930,24 +1931,23 @@ impl App {
         u.stage = Stage::Rest;
         match a {
             Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.looked = Some(util::local_now()),
             Answer::Silence => {
                 if asked {
-                    u.stage = Stage::Failed(tr("GitHub does not answer").into());
+                    u.stage = Stage::Failed(tr("The repository on this computer cannot be read").into());
                 }
                 self.later(Tick::Update, 30 * 60_000);
             }
         }
         self.dirty |= topic::UPDATE;
         // Told once for each version, and not while somebody wants quiet. A later look tells it then.
-        let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
+        let Some((v, build)) = self.st.update.newer().map(|r| (r.label(), r.build.clone())) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
-        if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
+        if (looking || !self.quiet() && !self.game) && self.memory.tell_build(&build) {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
             if looking {
                 return;
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.say_update(&tr("Smooth {} is here").replace("{}", &v), tr("Click to see what is new"));
         }
     }
     /// A timer goes on in the next copy.

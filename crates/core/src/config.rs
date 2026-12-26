@@ -146,9 +146,9 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
-    /// Ask GitHub for new versions. They are the official ones and would replace this fork, so it is off, and under a key
-    /// of its own: the `updates = true` that an official copy has saved does not count.
-    #[serde(rename = "upstream_updates")]
+    /// Look for new versions in the repository on this computer that the program was built from. Under a key of its own:
+    /// `updates` in the file of an official copy is about GitHub.
+    #[serde(rename = "local_updates")]
     pub updates: bool,
 }
 
@@ -306,7 +306,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: false,
+            updates: true,
         }
     }
 }
@@ -511,13 +511,11 @@ mod tests {
         assert_eq!(Config::parse("not toml ["), Config::default());
     }
     #[test]
-    fn upstream_versions_are_looked_for_only_when_asked_here() {
-        assert!(!Config::default().general.updates);
-        // Left behind by an official copy, which has it on unless told otherwise.
-        assert!(!Config::parse("[general]\nupdates = true").general.updates);
+    fn what_an_official_copy_says_about_updates_does_not_count() {
+        assert!(Config::parse("[general]\nupdates = false").general.updates);
         let mut c = Config::default();
-        c.general.updates = true;
-        assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).general.updates);
+        c.general.updates = false;
+        assert!(!Config::parse(&toml::to_string_pretty(&c).unwrap()).general.updates);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

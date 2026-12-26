@@ -48,6 +48,29 @@ pub struct Release {
     /// SHA-256 in small hexadecimal letters.
     pub sum: String,
     pub page: String,
+    /// The commit it is built from, where versions come from a repository on this computer.
+    pub build: String,
+}
+impl Release {
+    /// Whether it should take the place of the program with this version and commit. In a repository of one's own whatever
+    /// is there now is right, also when it goes back to something older.
+    pub fn newer(&self, version: Version, build: &str) -> bool {
+        if self.build.is_empty() {
+            self.version > version
+        } else {
+            self.build != build
+        }
+    }
+    pub fn label(&self) -> String {
+        label(self.version, &self.build)
+    }
+}
+/// `0.5.0`, or `0.5.0 (1a2b3c4)` when built from that commit.
+pub fn label(v: Version, build: &str) -> String {
+    match build.get(..7) {
+        Some(b) => format!("{v} ({b})"),
+        None => v.to_string(),
+    }
 }
 
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
@@ -67,6 +90,7 @@ pub fn read(json: &str) -> Option<Release> {
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
+        build: String::new(),
     };
     let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
         && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
@@ -124,6 +148,9 @@ pub struct Memory {
     pub told: String,
     /// One that did not start and was taken back.
     pub failed: String,
+    /// The same as `ran` and `told` for commits.
+    pub build: String,
+    pub told_build: String,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
@@ -131,6 +158,16 @@ pub enum News {
     Failed(String),
 }
 impl Memory {
+    /// Like `begin`, for a program that was built from a commit.
+    pub fn begin_build(&mut self, own: &str) -> Option<News> {
+        let was = std::mem::replace(&mut self.build, own.into());
+        (!was.is_empty() && !own.is_empty() && was != own).then_some(News::Updated)
+    }
+    pub fn tell_build(&mut self, build: &str) -> bool {
+        let new = self.told_build != build;
+        self.told_build = build.into();
+        new
+    }
     /// Called once at every start: is there something to say about the version now running?
     pub fn begin(&mut self, own: Version) -> Option<News> {
         let was = Version::parse(&std::mem::replace(&mut self.ran, own.to_string()));
@@ -213,5 +250,13 @@ mod tests {
         m.failed = "0.3.1".into();
         assert_eq!(m.begin(Version(0, 2, 0)), Some(News::Failed("0.3.1".into())));
         assert_eq!(m.begin(Version(0, 2, 0)), None);
+    }
+    #[test]
+    fn a_commit_is_told_once_and_welcomed_once() {
+        let mut m = Memory::default();
+        assert!(m.tell_build("aaaaaaaa") && !m.tell_build("aaaaaaaa") && m.tell_build("bbbbbbbb"));
+        assert_eq!((m.begin_build("aaaaaaaa"), m.begin_build("aaaaaaaa")), (None, None));
+        assert_eq!(m.begin_build("bbbbbbbb"), Some(News::Updated));
+        assert_eq!((label(Version(0, 5, 0), "1a2b3c4d5e"), label(Version(0, 5, 0), "")), ("0.5.0 (1a2b3c4)".into(), "0.5.0".into()));
     }
 }
