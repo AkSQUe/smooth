@@ -71,6 +71,21 @@ pub fn link(xml: &str) -> Option<String> {
     }
     attr(tag, "launch").filter(|l| is_link(l))
 }
+/// What the program that sent it wants to hear when it is clicked, which may be nothing at all. `None` when
+/// a click is not for the program.
+pub fn launch(xml: &str) -> Option<String> {
+    let rest = &xml[xml.find("<toast")? + 6..];
+    let tag = &rest[..end_of_tag(rest)?];
+    if attr(tag, "activationType").is_some_and(|t| t.eq_ignore_ascii_case("protocol")) {
+        return None;
+    }
+    Some(attr(tag, "launch").unwrap_or_default())
+}
+/// The class that hears about the clicks, from the manifest of a package.
+pub fn activator(manifest: &str) -> Option<String> {
+    let rest = &manifest[manifest.find("ToastNotificationActivation")?..];
+    attr(&rest[..end_of_tag(rest)?], "ToastActivatorCLSID")
+}
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
@@ -192,6 +207,23 @@ mod tests {
         ] {
             assert_eq!(link(x), None, "{x}");
         }
+    }
+    #[test]
+    fn finds_what_the_program_wants_to_hear() {
+        let is = |x: &str, l: &str| assert_eq!(launch(x).as_deref(), Some(l), "{x}");
+        // A browser: only it knows which page and which message of it that is.
+        is(
+            r##"<toast launch="0|0|Default|Chrome|0|https://a.com/|p#https://a.com/#1x&amp;y" displayTimestamp="2026-12-27T01:30:52Z"><visual/></toast>"##,
+            "0|0|Default|Chrome|0|https://a.com/|p#https://a.com/#1x&y",
+        );
+        is(r#"<toast activationType="foreground" launch="a>b"/>"#, "a>b");
+        is(r#"<toast><actions><action launch="no"/></actions></toast>"#, "");
+        for x in ["", "<toast", r#"<toast activationType="Protocol" launch="https://a.com"/>"#] {
+            assert_eq!(launch(x), None, "{x}");
+        }
+        let m = r#"<Package><desktop:Extension Category="windows.toastNotificationActivation"><desktop:ToastNotificationActivation ToastActivatorCLSID="628ACE20-B77A-456F-A88D-547DB6CEEDD5" /></desktop:Extension></Package>"#;
+        assert_eq!(activator(m).as_deref(), Some("628ACE20-B77A-456F-A88D-547DB6CEEDD5"));
+        assert_eq!(activator("<Package/>"), None);
     }
     #[test]
     fn leaves_the_rest_alone() {

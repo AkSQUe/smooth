@@ -1,13 +1,14 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{face, launch, lines, link, Face};
 use std::collections::HashSet;
-use std::ffi::CStr;
+use std::ffi::{c_void, CStr};
 use std::path::Path;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
+use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -23,6 +24,8 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    /// What to tell the program that sent it about a click, see `click`.
+    pub launch: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -60,6 +63,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
+            launch: launch(&xml),
         });
     }
     Some(out)
@@ -87,7 +91,26 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        launch: None,
     })
+}
+
+#[interface("53E31837-6600-4A81-9395-75CFFE746F94")]
+unsafe trait INotificationActivationCallback: IUnknown {
+    fn activate(&self, app: PCWSTR, args: PCWSTR, inputs: *const c_void, count: u32) -> HRESULT;
+}
+/// Tell a program that its notification was clicked, the way Windows does it: a browser then opens the page and a
+/// messenger the conversation. False when it does not want to know. Takes a while, so not for the thread of the interface.
+pub fn click(aumid: &str, launch: &str) -> bool {
+    let Some(class) = crate::apps::activator(aumid) else { return false };
+    unsafe {
+        let Ok(to) = CoCreateInstance::<_, INotificationActivationCallback>(&class, None, CLSCTX_LOCAL_SERVER) else { return false };
+        // It is about to open a window, which is ours to allow.
+        crate::util::earn_foreground();
+        crate::wins::let_forward();
+        let _ = CoAllowSetForegroundWindow(&*to, None);
+        to.activate(PCWSTR(HSTRING::from(aumid).as_ptr()), PCWSTR(HSTRING::from(launch).as_ptr()), std::ptr::null(), 0).is_ok()
+    }
 }
 
 pub fn start(post: Post<Event>) -> Sender<Cmd> {

@@ -200,6 +200,12 @@ impl App {
             }
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+                if let Some(notify::Note { link: None, launch: Some(args), .. }) = &note {
+                    let n = note.as_ref().unwrap();
+                    if !smooth_core::claude::sent(&n.aumid) {
+                        return self.click(n, args.clone());
+                    }
+                }
                 self.dismiss(id);
                 match note {
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
@@ -471,9 +477,33 @@ impl App {
             self.close(true);
         }
     }
+    /// Leave a click on a notification to the program that sent it: only it knows what page or conversation that was.
+    fn click(&mut self, n: &notify::Note, args: String) {
+        let (id, aumid, app) = (n.id, n.aumid.clone(), self.st.sender(n));
+        self.forget_note(id);
+        self.close(false);
+        // Some only change what their window shows, wherever that is.
+        let open = self.st.owner.values().any(|o| *o == app);
+        if open {
+            self.show(&app);
+        }
+        let notes = self.to.notes.clone();
+        util::thread("click", move || {
+            if !notify::click(&aumid, &args) && !open {
+                apps::launch(&app, false);
+            }
+            // Not before the program has looked up what this was about.
+            let _ = notes.send(notify::Cmd::Remove(id));
+        });
+    }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
             let _ = self.to.notes.send(notify::Cmd::Remove(id));
+        }
+        self.forget_note(id);
+    }
+    fn forget_note(&mut self, id: u32) {
+        if id != 0 {
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {

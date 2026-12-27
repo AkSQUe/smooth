@@ -102,6 +102,18 @@ fn main() {
                 }));
                 wait(2500);
             }
+            // With the id of an app: does it hear about clicks on its notifications? With the number of one: click it.
+            a if a.starts_with("hears=") => println!("{:?}", apps::activator(&a[6..])),
+            a if a.starts_with("click=") => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _keep = notify::start(std::sync::Arc::new(move |e| {
+                    let _ = tx.send(e);
+                }));
+                if let Ok(notify::Event::All(v, _)) = rx.recv() {
+                    let n = v.iter().find(|n| n.id.to_string() == a[6..]);
+                    println!("{:?}", n.and_then(|n| Some(notify::click(&n.aumid, n.launch.as_ref()?))));
+                }
+            }
             "files" => {
                 for q in ["smooth", "zdj", "pdf"] {
                     let t = Instant::now();

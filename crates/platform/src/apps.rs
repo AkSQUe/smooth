@@ -6,6 +6,8 @@ use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::Shortcut;
 use std::path::{Path, PathBuf};
 use windows::core::*;
+use windows::ApplicationModel::Package;
+use windows::Management::Deployment::PackageManager;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Storage::EnhancedStorage::*;
@@ -280,6 +282,42 @@ pub fn sender_name(id: &str) -> String {
     let key = format!(r"Software\Classes\AppUserModelId\{id}");
     let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "DisplayName"));
     own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@')).or_else(|| unsafe { item(id).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) }).unwrap_or_default()
+}
+/// The class of a program that hears about clicks on its notifications. It is in the registry, in the manifest of
+/// a package, or on the shortcut in the start menu.
+pub fn activator(id: &str) -> Option<GUID> {
+    let class = |s: String| GUID::try_from(s.trim_matches(['{', '}'])).ok();
+    let key = format!(r"Software\Classes\AppUserModelId\{id}");
+    let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "CustomActivator"));
+    if let Some(c) = own.and_then(class) {
+        return Some(c);
+    }
+    if let Some((family, _)) = id.split_once('!') {
+        let all = PackageManager::new().and_then(|m| m.FindPackagesByUserSecurityIdPackageFamilyName(h!(""), &HSTRING::from(family))).ok()?;
+        let manifest = |p: Package| std::fs::read_to_string(Path::new(&p.InstalledPath().ok()?.to_string()).join("AppxManifest.xml")).ok();
+        return all.into_iter().filter_map(manifest).find_map(|m| smooth_core::toast::activator(&m)).and_then(class);
+    }
+    // Asking the shell about every shortcut takes seconds, so ask only about those that mention the name.
+    let name: Vec<u8> = id.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut dirs: Vec<PathBuf> = ["APPDATA", "ProgramData"].iter().filter_map(|v| Some(PathBuf::from(std::env::var_os(v)?).join(r"Microsoft\Windows\Start Menu"))).collect();
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = f.path();
+            // Links to other folders are not followed, they may lead in circles.
+            if f.file_type().is_ok_and(|t| t.is_dir()) {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) && std::fs::read(&path).is_ok_and(|b| b.windows(name.len()).any(|w| w == name)) {
+                let class = unsafe {
+                    let i = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(path.as_os_str()), None);
+                    i.ok().filter(|i| prop(i, &PKEY_AppUserModel_ID) == id).and_then(|i| i.GetCLSID(&PKEY_AppUserModel_ToastActivatorCLSID).ok())
+                };
+                if class.is_some() {
+                    return class;
+                }
+            }
+        }
+    }
+    None
 }
 /// The picture a program registered for its notifications, when it is no app Windows knows.
 pub fn sender_icon(id: &str) -> Option<Pixels> {
