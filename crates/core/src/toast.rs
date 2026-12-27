@@ -86,6 +86,97 @@ pub fn activator(manifest: &str) -> Option<String> {
     let rest = &manifest[manifest.find("ToastNotificationActivation")?..];
     attr(&rest[..end_of_tag(rest)?], "ToastActivatorCLSID")
 }
+
+/// What can be done about a notification without opening it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Asks {
+    pub buttons: Vec<Button>,
+    pub reply: Option<Reply>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Button {
+    pub label: String,
+    pub does: Does,
+    /// It belongs to the field and sends what is written there.
+    pub sends: bool,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Does {
+    /// An address anybody can open.
+    Open(String),
+    /// The program that sent it is told these words. `front`: it may want to show a window then.
+    Tell { args: String, front: bool },
+}
+/// A field for an answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    /// What the program calls it.
+    pub id: String,
+    pub hint: String,
+}
+impl Asks {
+    pub fn is_empty(&self) -> bool {
+        self.buttons.is_empty() && self.reply.is_none()
+    }
+    /// Whether any of it is for the program that sent it.
+    pub fn tells(&self) -> bool {
+        self.buttons.iter().any(|b| matches!(b.does, Does::Tell { .. }))
+    }
+    /// What is left when that program cannot be told anything.
+    pub fn unheard(mut self) -> Self {
+        self.buttons.retain(|b| matches!(b.does, Does::Open(_)));
+        self.reply = None;
+        self
+    }
+    /// The button that Enter in the field stands for. With several to choose from it is nobody's guess.
+    pub fn sender(&self) -> Option<usize> {
+        self.buttons.iter().position(|b| b.sends).or((self.buttons.len() == 1).then_some(0))
+    }
+}
+/// The buttons and the field of a notification. One with something to choose from a list, or with several fields, has
+/// none: pressing a button would send choices that nobody has seen.
+pub fn asks(xml: &str) -> Asks {
+    let Some(i) = xml.find("<actions") else { return Asks::default() };
+    let mut rest = &xml[i + 8..];
+    rest = &rest[..rest.find("</actions").unwrap_or(rest.len())];
+    let (mut buttons, mut fields) = (vec![], vec![]);
+    while let Some(i) = rest.find('<') {
+        rest = &rest[i + 1..];
+        let Some(end) = end_of_tag(rest) else { break };
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        let is = |name: &str, value: &str| attr(tag, name).is_some_and(|v| v.eq_ignore_ascii_case(value));
+        match tag.split_whitespace().next() {
+            Some("input") => fields.push(is("type", "text").then(|| Reply { id: attr(tag, "id").unwrap_or_default(), hint: attr(tag, "placeHolderContent").unwrap_or_default() })),
+            // The others are for the menu of the notification, or for Windows itself.
+            Some("action") if !is("placement", "contextMenu") && !is("activationType", "system") => {
+                // Some have a picture instead of words, and the words in a bubble.
+                let Some(label) = ["content", "hint-toolTip"].iter().filter_map(|n| attr(tag, n)).find(|l| !l.trim().is_empty()) else { continue };
+                let args = attr(tag, "arguments").unwrap_or_default();
+                let does = match is("activationType", "protocol") {
+                    true if is_link(&args) => Does::Open(args),
+                    true => continue,
+                    false => Does::Tell { args, front: !is("activationType", "background") },
+                };
+                buttons.push((label.trim().to_string(), does, attr(tag, "hint-inputId")));
+            }
+            _ => {}
+        }
+    }
+    let reply = match &mut fields[..] {
+        [] => None,
+        [one] if one.is_some() => one.take(),
+        _ => return Asks::default(),
+    };
+    let sends = |to: Option<String>| to.is_some() && to == reply.as_ref().map(|r| r.id.clone());
+    let asks = Asks { buttons: buttons.into_iter().map(|(label, does, to)| Button { label, does, sends: sends(to) }).collect(), reply: reply.clone() };
+    // A field is of no use when nothing sends it.
+    if asks.tells() {
+        asks
+    } else {
+        asks.unheard()
+    }
+}
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
@@ -94,18 +185,18 @@ fn is_link(s: &str) -> bool {
     named && !["file", "shell"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
 }
 
+/// One attribute after the other, so that nothing inside of a value is taken for one.
 fn attr(tag: &str, name: &str) -> Option<String> {
-    let mut at = 0;
+    let mut rest = tag;
     loop {
-        let i = at + tag[at..].find(name)?;
-        at = i + name.len();
-        let Some(v) = tag[at..].trim_start().strip_prefix('=').map(str::trim_start) else { continue };
-        if !tag[..i].ends_with(char::is_whitespace) {
-            continue;
-        }
+        let (key, v) = rest.split_once('=')?;
+        let v = v.trim_start();
         let q = v.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let v = &v[1..];
-        return Some(plain(&v[..v.find(q)?]));
+        let (v, after) = v[1..].split_once(q)?;
+        if key.split_whitespace().next_back() == Some(name) {
+            return Some(plain(v));
+        }
+        rest = after;
     }
 }
 fn plain(s: &str) -> String {
@@ -224,6 +315,40 @@ mod tests {
         let m = r#"<Package><desktop:Extension Category="windows.toastNotificationActivation"><desktop:ToastNotificationActivation ToastActivatorCLSID="628ACE20-B77A-456F-A88D-547DB6CEEDD5" /></desktop:Extension></Package>"#;
         assert_eq!(activator(m).as_deref(), Some("628ACE20-B77A-456F-A88D-547DB6CEEDD5"));
         assert_eq!(activator("<Package/>"), None);
+    }
+    #[test]
+    fn finds_the_buttons() {
+        let tell = |label: &str, args: &str, front, sends| Button { label: label.into(), does: Does::Tell { args: args.into(), front }, sends };
+        // A browser: a button of the page, and an entry for the menu.
+        let web = r#"<toast launch="a"><visual/><actions><action content="Read &amp; done" arguments="1|0|x>y" activationType="foreground"/><action content="Settings" placement="contextMenu" activationType="foreground" arguments="2"/></actions></toast>"#;
+        assert_eq!(asks(web), Asks { buttons: vec![tell("Read & done", "1|0|x>y", true, false)], reply: None });
+        // Outlook: pictures with the words in a bubble.
+        let mail = r#"<toast><actions><action activationType="background" arguments="F1" content="" hint-toolTip="Flag" imageUri="file:///C:/a.png"/><action activationType="background" arguments="X1" content="" hint-toolTip="Delete"/></actions></toast>"#;
+        assert_eq!(asks(mail), Asks { buttons: vec![tell("Flag", "F1", false, false), tell("Delete", "X1", false, false)], reply: None });
+        assert_eq!(asks(mail).sender(), None);
+        // A messenger.
+        let chat = r#"<toast><actions><input id="box" type="text" placeHolderContent="Write back"></input><action content="Like" arguments="like"/><action content="Send" arguments="send content='no'" activationType="background" hint-inputId="box"/></actions></toast>"#;
+        let a = asks(chat);
+        assert_eq!(a.buttons, [tell("Like", "like", true, false), tell("Send", "send content='no'", false, true)]);
+        assert_eq!((a.sender(), a.reply.clone()), (Some(1), Some(Reply { id: "box".into(), hint: "Write back".into() })));
+        assert!(a.unheard().is_empty());
+        // An address works without the program, but nothing that starts one.
+        let links = r#"<toast><actions><input id="r" type="text"/><action content="a" activationType="protocol" arguments="https://a.com"/><action content="b" activationType="protocol" arguments="C:\a.exe"/></actions></toast>"#;
+        assert_eq!(asks(links), Asks { buttons: vec![Button { label: "a".into(), does: Does::Open("https://a.com".into()), sends: false }], reply: None });
+        for x in [
+            "",
+            "<actions",
+            "<toast><actions/></toast>",
+            "<toast><actions><action</actions></toast>",
+            r#"<toast><actions><action arguments="a"/></actions></toast>"#,
+            r#"<toast><actions><input id="r" type="text"/></actions></toast>"#,
+            r#"<toast><actions><action activationType="system" arguments="snooze" content="Later"/></actions></toast>"#,
+            // Nobody would see what was chosen.
+            r#"<toast><actions><input id="t" type="selection"><selection id="5" content="5 min"/></input><action content="Later" arguments="a"/></actions></toast>"#,
+            r#"<toast><actions><input id="a" type="text"/><input id="b" type="text"/><action content="Send" arguments="a"/></actions></toast>"#,
+        ] {
+            assert_eq!(asks(x), Asks::default(), "{x}");
+        }
     }
     #[test]
     fn leaves_the_rest_alone() {
