@@ -38,6 +38,12 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// Whether the page of a browser that plays something is the one its window shows. `window` is what the window is
+/// called: the page, and around it the browser and how many messages there are.
+pub fn plays(window: &str, track: &str) -> bool {
+    !track.trim().is_empty() && window.contains(track.trim())
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -163,6 +169,12 @@ mod tests {
         // Already in front: that one stays, instead of the next one coming or it being put away.
         assert_eq!(to_show(&[1], 1), Some(1));
         assert_eq!(to_show(&[1, 2], 2), Some(2));
+    }
+    #[test]
+    fn a_window_shows_what_plays() {
+        assert!(plays("(3) A film - Browser", " A film"));
+        assert!(!plays("News - Browser", "A film"), "another tab is in front");
+        assert!(!plays("News - Browser", ""));
     }
     #[test]
     fn pins_first_then_open_ones() {

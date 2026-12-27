@@ -8,7 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Shot, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -496,7 +496,7 @@ impl Overlay {
         if self.cargo.is_some() {
             self.thumbs_at = None;
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list);
         }
 
         let k = self.scale;
@@ -544,9 +544,14 @@ impl Overlay {
             self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
         }
     }
-    fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
+    fn wanted_pictures(&self) -> Vec<Shot> {
         let k = self.scale;
-        [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
+        let of = |s: &Surface| {
+            let shot = |fill: bool, q: f32| move |&(source, r): &(isize, Rect)| Shot { source, at: px(r.offset(s.rect.x, s.rect.y), k), radius: q * k, fill };
+            let out = &s.page.out;
+            out.thumbs.iter().map(shot(false, 9.0)).chain(out.stills.iter().map(shot(true, 13.0))).collect::<Vec<_>>()
+        };
+        [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(of).collect()
     }
 
     /// Take clicks exactly where there is glass.
@@ -852,7 +857,7 @@ impl Overlay {
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;

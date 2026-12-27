@@ -427,7 +427,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some(r) = out.caret {
             p.fill(r, 0.8, st.pal.accent);
         }
-        for (_, r) in &out.thumbs {
+        for (_, r) in out.thumbs.iter().chain(&out.stills) {
             p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
         }
         if let Some((r, h)) = out.body {

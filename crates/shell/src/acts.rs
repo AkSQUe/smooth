@@ -126,6 +126,13 @@ impl App {
                 self.after(Tick::Windows, 200);
             }
 
+            Act::Player => {
+                if let Some(h) = self.st.player_window().map(|w| w.hwnd) {
+                    self.act(Act::Window(h), at);
+                } else if let Some(id) = self.st.track.as_ref().map(|t| t.app.clone()).filter(|a| self.st.app(a).is_some()) {
+                    self.show(&id);
+                }
+            }
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.

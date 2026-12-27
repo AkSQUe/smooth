@@ -163,6 +163,8 @@ pub enum Act {
     Window(isize),
     CloseWindow(isize),
     Media(os::media::Cmd),
+    /// Show whoever plays.
+    Player,
     Timer(i64),
     Focus,
     TimerPause,
@@ -556,6 +558,15 @@ impl State {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+    }
+    /// The window that music or a film comes from: the one that shows it, or else any of that app.
+    pub fn player_window(&self) -> Option<&os::wins::Win> {
+        let t = self.track.as_ref()?;
+        let all = self.wins.iter().filter_map(|w| Some((self.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+        let app = smooth_core::tasks::media_owner(&t.app, all)?;
+        let mut its = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == app));
+        let first = its.clone().next();
+        its.find(|w| smooth_core::tasks::plays(&w.title, &t.title)).or(first)
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {

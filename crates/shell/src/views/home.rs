@@ -133,6 +133,8 @@ fn media(ui: &mut Ui, r: Rect) {
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
+    // Below everything else that can be clicked here.
+    ui.spot(r, &format!("{}: {}", st.app_name(&t.app), t.title), 18.0, Act::Player);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
     match &st.cover {
@@ -140,6 +142,10 @@ fn media(ui: &mut Ui, r: Rect) {
         None => {
             ui.p.fill(cover, 13.0, c.track);
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
+            // Few sites send a picture along. The window itself will do, as long as it shows the right page.
+            if let Some(w) = st.player_window().filter(|w| !w.minimized && smooth_core::tasks::plays(&w.title, &t.title)) {
+                ui.out.stills.push((w.hwnd, cover));
+            }
         }
     }
     a.cut_left(14.0);
