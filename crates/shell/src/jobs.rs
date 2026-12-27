@@ -33,6 +33,8 @@ pub enum Msg {
     Screens(Vec<os::power::Screen>),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    /// The program did not take what was pressed or written there.
+    Unheard(os::notify::Note, String),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),

@@ -96,11 +96,17 @@ fn main() {
                 }
             ),
             "notes" => {
-                let _tx = notify::start(std::sync::Arc::new(|e| match e {
+                let _tx = notify::start(std::sync::Arc::new(move |e| match e {
                     notify::Event::Denied => println!("denied"),
-                    notify::Event::All(v, new) => println!("{} notes from {:?}, new {new:?}", v.len(), v.iter().map(|n| &n.app).collect::<Vec<_>>()),
+                    notify::Event::All(v, new) => {
+                        println!("{} notes, new {new:?} after {:?}", v.len(), t.elapsed());
+                        for n in v {
+                            println!("  {}: {:?} answer {}", n.app, n.asks.buttons.iter().map(|b| &b.label).collect::<Vec<_>>(), n.asks.reply.is_some());
+                        }
+                    }
                 }));
-                wait(2500);
+                // The buttons come a little later than the words.
+                wait(9000);
             }
             // With the id of an app: does it hear about clicks on its notifications? With the number of one: click it.
             a if a.starts_with("hears=") => println!("{:?}", apps::activator(&a[6..])),

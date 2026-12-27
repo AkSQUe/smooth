@@ -45,6 +45,12 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if has("buttons") {
+            st.notes[0].asks = smooth_core::toast::asks(
+                r#"<actions><input id="r" type="text"/><action content="Send" arguments="s" hint-inputId="r"/><action content="Mark as read" arguments="r"/><action content="Delete" arguments="d"/></actions>"#,
+            );
+            st.tab = Tab::Notes;
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -632,6 +638,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         face: None,
         link: None,
         launch: None,
+        asks: Default::default(),
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

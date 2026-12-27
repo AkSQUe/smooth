@@ -1,6 +1,6 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
-use crate::jobs;
+use crate::jobs::{self, Msg};
 use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
@@ -10,6 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::toast::Does;
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -229,6 +230,12 @@ impl App {
                     }
                     _ => {}
                 }
+            }
+            Act::NoteButton(id, i) => self.note_button(id, i, at),
+            Act::NoteReply(id) => {
+                self.st.tab = Tab::Notes;
+                self.open(What::Home, Some(at.monitor), None);
+                self.set_field(Some(Field::Reply(id)));
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
@@ -503,6 +510,45 @@ impl App {
             let _ = notes.send(notify::Cmd::Remove(id));
         });
     }
+    /// A button of a notification. The panel stays: there may be more to answer.
+    fn note_button(&mut self, id: u32, i: usize, at: At) {
+        let Some(n) = self.st.notes.iter().find(|n| n.id == id).cloned() else { return };
+        let Some(b) = n.asks.buttons.get(i).cloned() else { return };
+        let field = Field::Reply(id);
+        let reply = self.st.draft(field).trim().to_string();
+        let (args, front) = match b.does {
+            Does::Open(l) => {
+                self.dismiss(id);
+                return self.act(Act::Url(l), at);
+            }
+            Does::Tell { args, front } => (args, front),
+        };
+        if b.sends && reply.is_empty() {
+            return self.set_field(Some(field));
+        }
+        self.forget_note(id);
+        let (notes, unheard) = (self.to.notes.clone(), self.link.post(|(n, reply)| Msg::Unheard(n, reply)));
+        util::thread("press", move || {
+            let answer = n.asks.reply.as_ref().map(|r| (r.id.as_str(), reply.as_str()));
+            if notify::press(&n.aumid, &args, answer, front) {
+                let _ = notes.send(notify::Cmd::Remove(id));
+            } else {
+                unheard((n, reply));
+            }
+        });
+    }
+    /// Nothing is lost when the program did not listen: the notification comes back with what was written.
+    pub fn unheard(&mut self, n: notify::Note, reply: String) {
+        self.say(tr("That did not work"), &n.app);
+        if !reply.is_empty() {
+            self.st.drafts.insert(Field::Reply(n.id), TextBox::new(&reply));
+        }
+        if !self.st.notes.iter().any(|o| o.id == n.id) {
+            self.st.notes.push(n);
+            self.st.notes.sort_by_key(|n| std::cmp::Reverse(n.at));
+        }
+        self.dirty |= topic::NOTES;
+    }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
             let _ = self.to.notes.send(notify::Cmd::Remove(id));
@@ -513,6 +559,10 @@ impl App {
         if id != 0 {
             self.st.notes.retain(|n| n.id != id);
         }
+        if self.st.field == Some(Field::Reply(id)) {
+            self.set_field(None);
+        }
+        self.st.drafts.remove(&Field::Reply(id));
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
             self.st.toast = None;
         }
@@ -557,6 +607,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Reply(id) => {
+                let button = self.st.notes.iter().find(|n| n.id == id).and_then(|n| n.asks.sender());
+                if let Some(i) = button.filter(|_| !text.is_empty()) {
+                    self.note_button(id, i, self.keyboard());
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };

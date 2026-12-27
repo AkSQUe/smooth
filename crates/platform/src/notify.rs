@@ -1,11 +1,12 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
-use smooth_core::toast::{face, launch, lines, link, Face};
-use std::collections::HashSet;
-use std::ffi::{c_void, CStr};
+use smooth_core::toast::{asks, face, launch, lines, link, Asks, Face};
+use std::collections::{HashMap, HashSet};
+use std::ffi::CStr;
 use std::path::Path;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
@@ -26,6 +27,8 @@ pub struct Note {
     pub link: Option<String>,
     /// What to tell the program that sent it about a click, see `click`.
     pub launch: Option<String>,
+    /// Its buttons and the field for an answer, as far as somebody hears about them.
+    pub asks: Asks,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -64,6 +67,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             face: face(&xml),
             link: link(&xml),
             launch: launch(&xml),
+            asks: asks(&xml),
         });
     }
     Some(out)
@@ -92,24 +96,56 @@ fn ask(n: &UserNotification) -> Result<Note> {
         face: None,
         link: None,
         launch: None,
+        asks: Asks::default(),
     })
 }
 
 #[interface("53E31837-6600-4A81-9395-75CFFE746F94")]
 unsafe trait INotificationActivationCallback: IUnknown {
-    fn activate(&self, app: PCWSTR, args: PCWSTR, inputs: *const c_void, count: u32) -> HRESULT;
+    fn activate(&self, app: PCWSTR, args: PCWSTR, inputs: *const Input, count: u32) -> HRESULT;
+}
+/// A field of a notification and what was written there, as Windows hands it over.
+#[repr(C)]
+struct Input {
+    key: PCWSTR,
+    value: PCWSTR,
+}
+/// Who hears about the clicks on the notifications of a program. To find out can take more than a second.
+static HEARS: Mutex<Option<HashMap<String, Option<GUID>>>> = Mutex::new(None);
+fn known(aumid: &str) -> Option<Option<GUID>> {
+    HEARS.lock().unwrap().as_ref()?.get(aumid).copied()
+}
+fn hears(aumid: &str) -> Option<GUID> {
+    known(aumid).unwrap_or_else(|| {
+        let class = crate::apps::activator(aumid);
+        HEARS.lock().unwrap().get_or_insert_default().insert(aumid.into(), class);
+        class
+    })
 }
 /// Tell a program that its notification was clicked, the way Windows does it: a browser then opens the page and a
 /// messenger the conversation. False when it does not want to know. Takes a while, so not for the thread of the interface.
 pub fn click(aumid: &str, launch: &str) -> bool {
-    let Some(class) = crate::apps::activator(aumid) else { return false };
+    press(aumid, launch, None, true)
+}
+/// The same for a button. `reply`: what the program calls the field, and what was written there. `front`: whether it
+/// may come forward.
+pub fn press(aumid: &str, args: &str, reply: Option<(&str, &str)>, front: bool) -> bool {
+    hears(aumid).is_some_and(|class| tell(&class, aumid, args, reply, front))
+}
+fn tell(class: &GUID, aumid: &str, args: &str, reply: Option<(&str, &str)>, front: bool) -> bool {
+    let (aumid, args) = (HSTRING::from(aumid), HSTRING::from(args));
+    let words = reply.map(|(k, v)| (HSTRING::from(k), HSTRING::from(v)));
+    let inputs: Vec<Input> = words.iter().map(|(k, v)| Input { key: PCWSTR(k.as_ptr()), value: PCWSTR(v.as_ptr()) }).collect();
+    let first = if inputs.is_empty() { std::ptr::null() } else { inputs.as_ptr() };
     unsafe {
-        let Ok(to) = CoCreateInstance::<_, INotificationActivationCallback>(&class, None, CLSCTX_LOCAL_SERVER) else { return false };
-        // It is about to open a window, which is ours to allow.
-        crate::util::earn_foreground();
-        crate::wins::let_forward();
-        let _ = CoAllowSetForegroundWindow(&*to, None);
-        to.activate(PCWSTR(HSTRING::from(aumid).as_ptr()), PCWSTR(HSTRING::from(launch).as_ptr()), std::ptr::null(), 0).is_ok()
+        let Ok(to) = CoCreateInstance::<_, INotificationActivationCallback>(class, None, CLSCTX_LOCAL_SERVER) else { return false };
+        if front {
+            // It is about to open a window, which is ours to allow.
+            crate::util::earn_foreground();
+            crate::wins::let_forward();
+            let _ = CoAllowSetForegroundWindow(&*to, None);
+        }
+        to.activate(PCWSTR(aumid.as_ptr()), PCWSTR(args.as_ptr()), first, inputs.len() as u32).is_ok()
     }
 }
 
@@ -125,10 +161,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
         let mut seen: Option<HashSet<u32>> = None;
+        let mut again = false;
         loop {
             // The change event only works for packaged apps, so look every now and then.
             // One look costs well under a millisecond when nothing changed.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(Duration::from_millis(if again { 0 } else { 1500 })) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                 }
@@ -138,6 +175,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
             }
+            again = false;
             if !allowed(l.GetAccessStatus()) {
                 continue;
             }
@@ -159,6 +197,17 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             looked = if late == 0 { ids } else { vec![] };
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
+            // The words come first; buttons follow once it is known whether anybody hears about them.
+            let mut unsure = HashSet::new();
+            for n in now.iter_mut().filter(|n| n.asks.tells()) {
+                let known = known(&n.aumid);
+                if known.is_none() {
+                    unsure.insert(n.aumid.clone());
+                }
+                if known.flatten().is_none() {
+                    n.asks = std::mem::take(&mut n.asks).unheard();
+                }
+            }
             let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
             // What was there before we started is not news.
             let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
@@ -166,6 +215,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             if now != last {
                 last = now.clone();
                 post(Event::All(now, new));
+            }
+            for u in &unsure {
+                hears(u);
+                again = true;
+                looked.clear();
             }
         }
     });

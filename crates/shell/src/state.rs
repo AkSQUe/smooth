@@ -114,6 +114,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The answer to a notification.
+    Reply(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,6 +184,10 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    /// One of its buttons.
+    NoteButton(u32, usize),
+    /// Go where it can be answered.
+    NoteReply(u32),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),

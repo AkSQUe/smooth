@@ -29,6 +29,7 @@ Focus = Фокус
 Continue = Далі
 Resume = Продовжити
 Pause = Призупинити
+Reply = Відповісти
 Dismiss = Відхилити
 in = через
 now = зараз

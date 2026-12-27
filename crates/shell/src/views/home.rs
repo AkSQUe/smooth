@@ -7,10 +7,12 @@ use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, month, tr, unit, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use smooth_platform::notify::Note;
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+pub const BUTTON_GAP: f32 = 6.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -120,7 +122,8 @@ pub fn draw(ui: &mut Ui) {
             }
         } else {
             let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            let all = if on == Tab::Notes { st.notes.iter().map(note_height).sum() } else { rows as f32 * row_height(on) };
+            ui.out.body = Some((list, all + extra));
         }
     }
     if h.calendar {
@@ -249,6 +252,25 @@ fn row_height(t: Tab) -> f32 {
         Tab::Notes => 62.0,
     }
 }
+/// Below the words there is room for an answer and the buttons.
+fn note_height(n: &Note) -> f32 {
+    let others = n.asks.buttons.iter().any(|b| !b.sends);
+    row_height(Tab::Notes) + if n.asks.reply.is_some() { 40.0 } else { 0.0 } + if others { 36.0 } else { 0.0 }
+}
+/// The buttons of a notification side by side, each as wide as its words if there is room.
+pub fn note_buttons(ui: &mut Ui, mut r: Rect, buttons: &[(String, Act)]) {
+    let widths = note_widths(ui.p.shared(), buttons);
+    let all = widths.iter().sum::<f32>() + BUTTON_GAP * widths.len().saturating_sub(1) as f32;
+    let tight = (all > r.w).then(|| r.columns(buttons.len(), BUTTON_GAP));
+    for (i, (label, act)) in buttons.iter().enumerate() {
+        let b = tight.as_ref().map_or_else(|| r.cut_left(widths[i]), |t| t[i]);
+        r.cut_left(BUTTON_GAP);
+        ui.button(b, None, label, Kind::Normal, act.clone());
+    }
+}
+pub fn note_widths(sh: &smooth_compose::painter::Shared, buttons: &[(String, Act)]) -> Vec<f32> {
+    buttons.iter().map(|b| sh.measure(&b.0, 13.0, 600, None).0.ceil() + 26.0).collect()
+}
 pub fn ago(st: &State, utc: i64) -> String {
     let s = (super::bar::utc(st) - utc).max(0);
     match s {
@@ -315,8 +337,9 @@ pub fn body(ui: &mut Ui) {
         }
         Tab::Notes => {
             for n in &st.notes {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let mut whole = a.cut_top(note_height(n));
+                let mut r = whole.cut_top(h);
+                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0 + whole.h);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
@@ -326,6 +349,23 @@ pub fn body(ui: &mut Ui) {
                 ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                // In line with the words.
+                whole.cut_left(52.0);
+                whole.cut_right(10.0);
+                let act = |i| Act::NoteButton(n.id, i);
+                if let Some(reply) = &n.asks.reply {
+                    let mut line = whole.cut_top(40.0).inset(0.0, 3.0);
+                    if let Some((i, b)) = n.asks.buttons.iter().enumerate().find(|b| b.1.sends) {
+                        let w = ui.p.measure(&b.label, 13.0, 600) + 26.0;
+                        ui.button(line.cut_right(w.min(130.0)), None, &b.label, Kind::Primary, act(i));
+                        line.cut_right(BUTTON_GAP);
+                    }
+                    ui.field(line, Field::Reply(n.id), if reply.hint.is_empty() { tr("Reply") } else { &reply.hint }, None, 13.0);
+                }
+                let others: Vec<_> = n.asks.buttons.iter().enumerate().filter(|b| !b.1.sends).map(|(i, b)| (b.label.clone(), act(i))).collect();
+                if !others.is_empty() {
+                    note_buttons(ui, whole.cut_top(28.0), &others);
+                }
             }
             ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
