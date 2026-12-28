@@ -99,6 +99,7 @@ fn main() {
             "notes" => {
                 let _tx = notify::start(std::sync::Arc::new(move |e| match e {
                     notify::Event::Denied => println!("denied"),
+                    notify::Event::Unread(v) => println!("unread {v:?}"),
                     notify::Event::All(v, new) => {
                         println!("{} notes, new {new:?} after {:?}", v.len(), t.elapsed());
                         for n in v {
@@ -116,7 +117,11 @@ fn main() {
                 let _keep = notify::start(std::sync::Arc::new(move |e| {
                     let _ = tx.send(e);
                 }));
-                if let Ok(notify::Event::All(v, _)) = rx.recv() {
+                let all = rx.iter().find_map(|e| match e {
+                    notify::Event::All(v, _) => Some(v),
+                    _ => None,
+                });
+                if let Some(v) = all {
                     let n = v.iter().find(|n| n.id.to_string() == a[6..]);
                     println!("{:?}", n.and_then(|n| Some(notify::click(&n.aumid, n.launch.as_ref()?))));
                 }

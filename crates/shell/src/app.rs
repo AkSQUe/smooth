@@ -1877,6 +1877,11 @@ impl App {
         }
         match e {
             notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Unread(v) => {
+                self.st.counts = v;
+                self.dirty |= topic::APPS;
+                return;
+            }
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
@@ -2233,6 +2238,7 @@ impl App {
         if now.reads_notifications() != self.to.notes.is_some() {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
+            self.st.counts.clear();
             self.st.notes_denied = false;
         }
         if was.alerts.agents != now.alerts.agents {

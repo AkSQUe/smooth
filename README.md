@@ -91,6 +91,9 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 
 Each of these can be handed back to Windows in the settings.
 
+Messengers show how much is unread on their icon: what they tell Windows (WhatsApp, Teams), what is in the title of their window
+(Telegram), or else how many of their notifications are waiting. *Settings → Bar → Unread messages* turns it off.
+
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 

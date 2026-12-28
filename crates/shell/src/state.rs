@@ -403,6 +403,8 @@ pub struct State {
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    /// Unread messages as apps told Windows, by their ids.
+    pub counts: Vec<(String, u32)>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -493,6 +495,7 @@ impl State {
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            counts: vec![],
             toast: None,
             code: None,
             shot: None,
@@ -574,10 +577,12 @@ impl State {
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
-        let (id, name) = (&n.aumid, &n.app);
+        self.app_of(&n.aumid, &n.app)
+    }
+    fn app_of(&self, id: &str, name: &str) -> String {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
-        let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
-        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+        let app = self.apps.iter().find(|a| a.id == id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
+        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == name)).map_or(id, |a| &a.id).to_string()
     }
     /// The window that music or a film comes from: the one that shows it, or else any of that app.
     pub fn player_window(&self) -> Option<&os::wins::Win> {
@@ -687,6 +692,23 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// Unread messages of an app: what it says itself, or else what is waiting of a messenger.
+    pub fn unread_of(&self, t: &Task) -> u32 {
+        let muted = &self.cfg.alerts.muted;
+        if !self.cfg.bar.unread || muted.contains(&t.id) {
+            return 0;
+        }
+        let its = |aumid: &str, name: &str| !aumid.is_empty() && !muted.iter().any(|m| m == aumid) && self.app_of(aumid, name) == t.id;
+        if let Some(n) = self.counts.iter().filter(|c| its(&c.0, "")).map(|c| c.1).reduce(u32::saturating_add) {
+            return n;
+        }
+        let windows = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd));
+        if !smooth_core::unread::messenger(&t.id) && !windows().any(|w| smooth_core::unread::messenger(&w.exe)) {
+            return 0;
+        }
+        let said = windows().filter_map(|w| smooth_core::unread::in_title(&w.title)).max();
+        said.unwrap_or_else(|| self.notes.iter().filter(|n| its(&n.aumid, &n.app)).count() as u32)
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -695,6 +717,36 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_messenger_shows_how_much_is_unread() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let task = |id: &str, w: isize| Task { id: id.into(), windows: vec![w], pinned: false };
+        let win = |hwnd, title: &str| os::wins::Win { hwnd, title: title.into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 };
+        let note = |id, aumid: &str| os::notify::Note {
+            id,
+            app: String::new(),
+            aumid: aumid.into(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            link: None,
+            launch: None,
+            asks: Default::default(),
+        };
+        let (chat, talk, web, quiet) = (task("X.WhatsAppDesktop!App", 1), task("Telegram", 2), task("MSEdge", 3), task("Teams", 4));
+        st.wins = vec![win(1, "WhatsApp"), win(2, "(15) Olek"), win(3, "(3) Video"), win(4, "Teams")];
+        st.counts = vec![("X.WhatsAppDesktop!App".into(), 46), ("Teams".into(), 0)];
+        st.notes = vec![note(1, "Telegram"), note(2, "Telegram"), note(3, "MSEdge"), note(4, "Teams")];
+        // What an app says itself goes before what is waiting, also when that is nothing.
+        assert_eq!([&chat, &talk, &web, &quiet].map(|t| st.unread_of(t)), [46, 15, 0, 0]);
+        st.wins[1].title = "Olek".into();
+        assert_eq!(st.unread_of(&talk), 2);
+        st.cfg.alerts.muted.push("Telegram".into());
+        assert_eq!(st.unread_of(&talk), 0);
+        st.cfg.bar.unread = false;
+        assert_eq!(st.unread_of(&chat), 0);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

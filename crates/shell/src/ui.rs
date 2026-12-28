@@ -130,6 +130,8 @@ pub struct Sprite {
     pub key: String,
     pub r: Rect,
     pub draw: Drawn,
+    /// Unread messages, in the corner.
+    pub unread: u32,
     /// Grows when the pointer comes near.
     pub magnify: bool,
 }
@@ -402,8 +404,29 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
-pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
-    match d {
+/// The same in both themes: the red for errors is too pale in the dark one for white digits.
+const UNREAD: Color = smooth_core::color::rgb(0xD92626);
+/// A number in the upper corner of an icon, or a dot where that would be too small to read. It stays inside, so it
+/// grows and jumps along with the icon.
+pub fn unread(p: &Painter, icon: Rect, n: u32) {
+    if n == 0 {
+        return;
+    }
+    if icon.w < 22.0 {
+        let s = 7.0;
+        return p.fill(rect(icon.right() - s, icon.y, s, s), s / 2.0, UNREAD);
+    }
+    let text = smooth_core::unread::short(n);
+    let h = (icon.h * 0.5).round();
+    let size = h * 0.72;
+    let w = (p.measure(&text, size, 700) + h * 0.45).clamp(h, icon.w);
+    let r = rect(icon.right() - w, icon.y, w, h);
+    p.fill(r, h / 2.0, UNREAD);
+    p.text(&text, r, Ui::style(size, 700, Color::WHITE, Align::Center));
+}
+
+pub fn draw_sprite(p: &Painter, c: &Palette, s: &Sprite, r: Rect) {
+    match &s.draw {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
@@ -416,6 +439,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             }
         }
     }
+    unread(p, r, s.unread);
 }
 
 /// `1,5 GB` style, short.

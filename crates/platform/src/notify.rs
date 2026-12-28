@@ -38,6 +38,8 @@ pub enum Event {
     Denied,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
+    /// How many unread messages apps say they have, by their ids.
+    Unread(Vec<(String, u32)>),
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
@@ -89,6 +91,12 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
         });
     }
     Some(out)
+}
+/// What packaged apps want to have on their icon. Windows shows it on its own taskbar only.
+fn unread() -> Option<Vec<(String, u32)>> {
+    const ALL: &CStr = c"SELECT h.PrimaryId, n.Payload FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'badge' ORDER BY h.PrimaryId";
+    let rows = Db::open(&database()?)?.rows(ALL, 0)?;
+    Some(rows.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).filter_map(|[id, xml]| Some((id, smooth_core::unread::badge(&xml)?))).collect())
 }
 /// The official way, in case the other one stops working.
 fn ask(n: &UserNotification) -> Result<Note> {
@@ -198,6 +206,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut looks = Looks::default();
         // It is known by now who hears about the buttons, so they can be shown.
         let mut told = false;
+        let mut counts = vec![];
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
@@ -224,6 +233,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             if !allowed(l.GetAccessStatus()) {
                 looks.again();
                 continue;
+            }
+            if let Some(now) = unread().filter(|now| *now != counts) {
+                counts.clone_from(&now);
+                post(Event::Unread(now));
             }
             let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else {
                 looks.again();

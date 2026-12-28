@@ -365,7 +365,10 @@ mod tests {
     use std::collections::HashSet;
 
     /// Texts that only this fork has.
-    const OWN: [&str; 9] = [
+    const OWN: [&str; 12] = [
+        "Unread messages",
+        "Their number on the icons of messengers",
+        "Unread:",
         "Reply",
         "Nothing, unless you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.",
         "Asks Claude Code every quarter of an hour",
