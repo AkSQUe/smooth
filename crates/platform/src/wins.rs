@@ -193,6 +193,33 @@ pub fn front(h: isize) {
     }
 }
 
+/// Show a window to something that is being dragged. The mouse belongs to the program it comes from. If that one runs
+/// as administrator, Windows does not let us hand on the keyboard, but the window can still be put on top.
+pub fn show_to_drag(h: isize) {
+    let w = hwnd(h);
+    unsafe {
+        if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
+            SwitchToThisWindow(w, true);
+        }
+    }
+    // A refusal would only make its icon ask for attention.
+    if !elevated(pid(hwnd(foreground()))) {
+        front(h);
+    }
+    if root_owner(foreground()) == h {
+        return;
+    }
+    unsafe {
+        // One that always stays on top is there already, and must stay so.
+        if WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST) {
+            return;
+        }
+        for z in [HWND_TOPMOST, HWND_NOTOPMOST] {
+            let _ = SetWindowPos(w, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+
 /// Let whoever wants to come to the front, as far as this is ours to give.
 pub fn let_forward() {
     unsafe {

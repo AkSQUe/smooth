@@ -3,7 +3,7 @@ use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
-use crate::surface::{Place, Poke};
+use crate::surface::{Place, Poke, STEP};
 use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
@@ -51,6 +51,8 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
+/// How long something that is being dragged rests on an app before its window comes, in milliseconds.
+const SPRING: u64 = 500;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -1116,14 +1118,23 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+    /// `keeps`: the stash can take it.
+    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>, keeps: bool) {
         let Some(n) = self.index(h) else { return };
         match at {
             Some((x, y)) => {
+                self.last = (self.screens[n].m.x + x, self.screens[n].m.y + y);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].point(x, y);
+                let was = self.hover;
+                self.point(n, Some((x, y)));
+                // Names and previews would only be in the way.
+                self.cancel(Tick::Tip);
+                if self.hover != was {
+                    self.later(Tick::Spring, SPRING);
+                }
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                if keeps && on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
@@ -1131,11 +1142,44 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.end_drag(n);
+                self.after(Tick::Unhover, 350);
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    fn end_drag(&mut self, n: usize) {
+        self.cancel(Tick::Spring);
+        self.point(n, None);
+    }
+    /// What is being dragged has rested on an app: show its window, so that it can be dropped there. With
+    /// several, their previews come first, and resting on one of those chooses it.
+    pub fn spring(&mut self) {
+        let Some((win, slot, Some(place))) = self.hover else { return };
+        let Some(n) = self.index(win) else { return };
+        let Some((act, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.act.clone(), r)) else { return };
+        let monitor = self.screens[n].m.id;
+        let window = match act {
+            Act::Window(h) => h,
+            Act::App(id) => match self.windows_of(&id, monitor)[..] {
+                [] => return,
+                [h] => {
+                    self.poke(&id, Poke::Hop(STEP));
+                    h
+                }
+                _ => return self.open_soft(What::Windows(id), monitor, r),
+            },
+            _ => return,
+        };
+        self.close(false);
+        wins::show_to_drag(window);
+        self.after(Tick::Windows, 200);
+    }
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        if let Some(n) = self.index(h) {
+            self.end_drag(n);
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

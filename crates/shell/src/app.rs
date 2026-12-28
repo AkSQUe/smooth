@@ -46,6 +46,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// Something that is being dragged has rested on an app or a window.
+    Spring,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -582,6 +584,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
+            Tick::Spring => self.spring(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -756,7 +759,7 @@ impl App {
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drag(h, at, keeps) => self.dragged(h, at, keeps),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
